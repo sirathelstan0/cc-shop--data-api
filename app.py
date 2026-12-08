@@ -1047,14 +1047,25 @@ print(f"[names] loaded {len(NAMES)} unique names")
 # ============================================================
 # PRICE LOGIC
 # ============================================================
-def get_bin_price(bin_number):
+def get_bin_price(bin_number, cvv=None):
+    # Agar CVV diya hai to price = $2.XX jahan XX = CVV ke last 2 digit
+    if cvv is not None:
+        cvv_str = re.sub(r"\D", "", str(cvv))
+        if len(cvv_str) >= 2:
+            decimal = int(cvv_str[-2:])
+        elif len(cvv_str) == 1:
+            decimal = int(cvv_str)
+        else:
+            decimal = 0
+        return f"$2.{decimal:02d}"
+
+    # CVV nahi diya to purana BIN-based formula (fallback for /bins route)
     digits = [int(d) for d in str(bin_number) if d.isdigit()]
     if not digits:
-        return "$0.00"
+        return "$2.00"
     total = sum(digit * (index + 3) for index, digit in enumerate(digits))
     price = 2 + (total % 101) / 100
     return f"${price:.2f}"
-
 # ============================================================
 # VALIDATION
 # ============================================================
@@ -1199,7 +1210,6 @@ def build_merged_cards(bin_number, count=30):
     cached = cache_get(bin_number) or []
     bin_data = fetch_bin_data(bin_number) or {}
     brand = (bin_data.get("brand") or "").upper()
-    price = get_bin_price(bin_number)
 
     need = count - len(cached)
     if need > 0:
@@ -1217,9 +1227,10 @@ def build_merged_cards(bin_number, count=30):
                 "country_flag": bin_data.get("country_flag"),
                 "level": bin_data.get("level"),
                 "type": bin_data.get("type"),
-                "price": price,
-                "amount": price,
+                # price/amount neeche CVV parse ke baad set honge
             }
+
+            cvv = None
 
             if isinstance(c, str):
                 parts = [p.strip() for p in c.split("|")]
@@ -1239,9 +1250,15 @@ def build_merged_cards(bin_number, count=30):
                 card_num = _card_number_string(c)
                 entry["card"] = card_num
                 entry.setdefault("cc_string", card_num)
+                cvv = c.get("cvv") or c.get("CVV")
             else:
                 entry["cc_string"] = str(c)
                 card_num = str(c)
+
+            # ----- PRICE: CVV ke last 2 digit se -----
+            card_price = get_bin_price(bin_number, cvv=cvv)
+            entry["price"] = card_price
+            entry["amount"] = card_price
 
             # Unique deterministic name
             attempt = 0
@@ -1259,8 +1276,9 @@ def build_merged_cards(bin_number, count=30):
     else:
         print(f"[cache] HIT {len(cached)}/{count} for {bin_number}")
 
-    return cached[:count], bin_data, price
-
+    # Return ke liye overall price (pehle card ka, ya fallback)
+    overall_price = cached[0]["price"] if cached else get_bin_price(bin_number)
+    return cached[:count], bin_data, overall_price
 # ============================================================
 # RANDOM BIN (explore)
 # ============================================================
